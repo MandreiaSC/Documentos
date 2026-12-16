@@ -67,6 +67,30 @@
   .zoom-previa span { min-width:48px; text-align:center; font-size:14px; color:var(--cinza); }
   .previa canvas + canvas { margin-top:6px; }
   .selo { display:flex; align-items:center; gap:8px; color:var(--verde); font-size:14px; margin:12px 0 2px; }
+  /* fotos (página 2 do encaminhamento) */
+  .bloco-fotos { margin-top:24px; padding-top:16px; border-top:1.5px solid var(--borda); }
+  .tit-fotos { font-size:17px; font-weight:600; color:var(--verde); }
+  .dica-fotos { font-size:13px; color:var(--cinza); margin:4px 0 4px; }
+  .secao-fotos { background:#fff; border:1.5px solid var(--borda); border-radius:14px; padding:2px 14px 14px; margin-top:12px; }
+  .secao-fotos .sf-tit { display:flex; justify-content:space-between; align-items:baseline; margin-top:12px; color:var(--verde); font-size:15px; font-weight:600; }
+  .secao-fotos .sf-tit small { font-weight:400; color:var(--cinza); font-size:13px; }
+  textarea.curto { min-height:72px; }
+  .miniaturas { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+  .miniaturas:empty { display:none; }
+  .mini { position:relative; }
+  .mini img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#e9efee; border-radius:10px; display:block; }
+  .mini .tirar { position:absolute; top:6px; right:6px; width:30px; height:30px; border-radius:50%; border:none; background:rgba(0,0,0,.55); color:#fff; font-size:19px; line-height:30px; padding:0; font-family:inherit; }
+  .mini input { margin-top:6px; min-height:42px; padding:8px 10px; text-align:center; }
+  .mais { aspect-ratio:4/3; border:2px dashed #9cc9c0; border-radius:10px; background:#f4faf8; overflow:hidden; }
+  .mais button { font-family:inherit; border:none; background:none; color:#0f4c46; padding:0; margin:0; min-height:0; width:100%; }
+  .mais-botao { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; font-size:14px; }
+  .mais-botao .sinal { font-size:40px; line-height:1; font-weight:300; color:#2f9e8f; }
+  .mais-opcoes { display:none; height:100%; flex-direction:column; }
+  .mais-opcoes button { flex:1; display:flex; align-items:center; justify-content:center; gap:8px; font-size:14px; }
+  .mais-opcoes button + button { border-top:1px solid #cdeae3; }
+  .mais-opcoes svg { width:20px; height:20px; }
+  .mais.escolher .mais-botao { display:none; }
+  .mais.escolher .mais-opcoes { display:flex; }
   .direitos { text-align:center; font-size:11px; color:#8a9a97; margin-top:26px; }
 </style>
 </head>
@@ -157,7 +181,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
     } catch { return false; }
   }
   function mostrar(id) { document.querySelectorAll('.tela').forEach((t) => t.classList.toggle('ativa', t.id === id)); window.scrollTo(0, 0); }
-  function bloquear() { assinatura = null; tipoAtual = null; $('campos').innerHTML = ''; liberarPdf(); mostrar('tela-pin'); }
+  function bloquear() { assinatura = null; tipoAtual = null; $('campos').innerHTML = ''; liberarPdf(); liberarFotos(); mostrar('tela-pin'); }
   // fora do aplicativo por mais de 5 minutos: pede o PIN de novo e esquece tudo
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) saiuEm = Date.now();
@@ -170,13 +194,90 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
     nome: '<label for="f-nome">Nome</label><input id="f-nome" autocomplete="off" autocapitalize="words">',
     rgCpf: '<div class="dupla"><div><label for="f-rg">RG</label><input id="f-rg" autocomplete="off"></div><div><label for="f-cpf">CPF</label><input id="f-cpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14" autocomplete="off"></div></div>',
   };
+  // ---------- fotos do antes e depois (encaminhamento) ----------
+  const MAX_FOTOS = 12;
+  const ICONE_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>';
+  const ICONE_GALERIA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>';
+  function secaoFotos(k, rotulo) {
+    return `<div class="secao-fotos"><div class="sf-tit">${rotulo}<small id="cont-${k}"></small></div>` +
+      `<label for="f-com-${k}">Comentários</label><textarea id="f-com-${k}" class="curto" maxlength="300"></textarea>` +
+      `<div class="miniaturas" id="mini-${k}">${quadroMais(k)}</div>` +
+      `<input type="file" id="cam-${k}" accept="image/*" capture="environment" hidden onchange="adicionarFotos('${k}', this)">` +
+      `<input type="file" id="gal-${k}" accept="image/*" multiple hidden onchange="adicionarFotos('${k}', this)"></div>`;
+  }
+  // quadrinho "+" no fim das fotos: tocar mostra Fotografar e Galeria; some quando chega ao máximo
+  function quadroMais(k) {
+    return `<div class="mais" id="mais-${k}"><button type="button" class="mais-botao" onclick="this.parentNode.classList.add('escolher')"><span class="sinal">+</span>Adicionar foto</button>` +
+      `<div class="mais-opcoes"><button type="button" onclick="escolherFoto('cam','${k}')">${ICONE_CAMERA}Fotografar</button>` +
+      `<button type="button" onclick="escolherFoto('gal','${k}')">${ICONE_GALERIA}Galeria</button></div></div>`;
+  }
+  function escolherFoto(tipo, k) {
+    const m = $('mais-' + k); if (m) m.classList.remove('escolher');
+    $(tipo + '-' + k).click();
+  }
+  let fotos = { antes: [], depois: [] };
+  function liberarFotos() {
+    for (const k of ['antes', 'depois']) for (const f of fotos[k]) URL.revokeObjectURL(f.url);
+    fotos = { antes: [], depois: [] };
+  }
+  // a foto é reduzida no próprio aparelho (fica nítida no papel e leve para enviar); nada é guardado
+  async function prepararFoto(arquivo) {
+    const origem = URL.createObjectURL(arquivo);
+    try {
+      const img = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = origem; });
+      const e = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * e); cv.height = Math.round(img.naturalHeight * e);
+      const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+      c.drawImage(img, 0, 0, cv.width, cv.height);
+      const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.85));
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), url: URL.createObjectURL(blob), data: '' };
+    } finally { URL.revokeObjectURL(origem); }
+  }
+  async function adicionarFotos(k, entrada) {
+    const arquivos = [...entrada.files]; entrada.value = '';
+    $('erro-form').textContent = '';
+    for (const a of arquivos) {
+      if (fotos[k].length >= MAX_FOTOS) { $('erro-form').textContent = `Cada parte aceita até ${MAX_FOTOS} fotos.`; break; }
+      try { fotos[k].push(await prepararFoto(a)); }
+      catch { $('erro-form').textContent = 'Não foi possível abrir uma das imagens.'; }
+      desenharFotos(k);
+    }
+  }
+  function desenharFotos(k) {
+    const caixa = $('mini-' + k); if (!caixa) return;
+    caixa.replaceChildren();
+    fotos[k].forEach((f, i) => {
+      const el = document.createElement('div'); el.className = 'mini';
+      el.innerHTML = '<img alt=""><button type="button" class="tirar" aria-label="Tirar a foto">×</button>' +
+        '<input inputmode="numeric" placeholder="Data (opcional)" maxlength="10" autocomplete="off" aria-label="Data da foto">';
+      el.querySelector('img').src = f.url;
+      const data = el.querySelector('input'); data.value = f.data;
+      data.addEventListener('input', (e) => { mascaraData(e); f.data = e.target.value; $('erro-form').textContent = ''; });
+      el.querySelector('.tirar').onclick = () => { URL.revokeObjectURL(f.url); fotos[k].splice(i, 1); desenharFotos(k); };
+      caixa.appendChild(el);
+    });
+    const n = fotos[k].length;
+    if (n < MAX_FOTOS) caixa.insertAdjacentHTML('beforeend', quadroMais(k));
+    $('cont-' + k).textContent = n ? (n === 1 ? '1 foto' : n + ' fotos') : '';
+  }
+  function mascaraData(e) { const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.replace(/^(\d{2})(\d)/, '$1/$2').replace(/^(\d{2})\/(\d{2})(\d)/, '$1/$2/$3'); }
+  function dataValida(t) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t); if (!m) return false;
+    const dt = new Date(+m[3], +m[2] - 1, +m[1]);
+    return dt.getFullYear() === +m[3] && dt.getMonth() === +m[2] - 1 && dt.getDate() === +m[1];
+  }
+
   const FORMS = {
     encaminhamento: C.nome +
       '<div class="dupla"><div><label for="f-nascimento">Nascimento</label><input id="f-nascimento" inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off"></div>' +
       '<div><label for="f-sexo">Sexo</label><select id="f-sexo"><option value=""></option><option>Feminino</option><option>Masculino</option></select></div></div>' +
       '<label for="f-cpf">CPF</label><input id="f-cpf" inputmode="numeric" placeholder="000.000.000-00" maxlength="14" autocomplete="off">' +
       '<label for="f-evolucao">Evolução</label><textarea id="f-evolucao"></textarea>' +
-      '<label for="f-encaminhamento">Encaminhamento</label><textarea id="f-encaminhamento"></textarea>',
+      '<label for="f-encaminhamento">Encaminhamento</label><textarea id="f-encaminhamento"></textarea>' +
+      '<div class="bloco-fotos"><div class="tit-fotos">Fotos do registro inicial e atual</div>' +
+      '<div class="dica-fotos">Opcional. Sem fotos, o documento termina na primeira página.</div>' +
+      secaoFotos('antes', 'Registro inicial') + secaoFotos('depois', 'Registro atual') + '</div>',
     atestado: C.nome + C.rgCpf +
       '<div class="dupla"><div><label for="f-data">Data da consulta</label><input type="date" id="f-data"></div>' +
       '<div><label for="f-dias">Dias de afastamento</label><input id="f-dias" inputmode="numeric" maxlength="3" autocomplete="off"></div></div>',
@@ -187,19 +288,19 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
     receituario: '<label for="f-texto">Texto</label><textarea id="f-texto" class="grande"></textarea>',
   };
   function abrirFormulario(tipo) {
-    tipoAtual = tipo; liberarPdf();
+    tipoAtual = tipo; liberarPdf(); liberarFotos();
     $('titulo-form').textContent = MODELOS_DOCUMENTOS[tipo].titulo;
     $('campos').innerHTML = FORMS[tipo];
     $('f-dataDoc').value = hojeISO();
     if ($('f-data')) $('f-data').value = hojeISO();
     $('erro-form').textContent = '';
-    const nasc = $('f-nascimento'); if (nasc) nasc.addEventListener('input', (e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.replace(/^(\d{2})(\d)/, '$1/$2').replace(/^(\d{2})\/(\d{2})(\d)/, '$1/$2/$3'); });
+    const nasc = $('f-nascimento'); if (nasc) nasc.addEventListener('input', mascaraData);
     const cpf = $('f-cpf'); if (cpf) cpf.addEventListener('input', (e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 11); e.target.value = d.replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/^(\d{3})\.(\d{3})\.(\d{3})(\d)/, '$1.$2.$3-$4'); });
     const dias = $('f-dias'); if (dias) dias.addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3); });
     document.querySelectorAll('#tela-form input, #tela-form textarea, #tela-form select').forEach((c) => c.addEventListener('input', () => { $('erro-form').textContent = ''; }));
     mostrar('tela-form');
   }
-  function voltarAoMenu() { tipoAtual = null; $('campos').innerHTML = ''; liberarPdf(); mostrar('tela-menu'); }
+  function voltarAoMenu() { tipoAtual = null; $('campos').innerHTML = ''; liberarPdf(); liberarFotos(); mostrar('tela-menu'); }
   const valor = (id) => ($(id) ? $(id).value.trim() : '');
 
   async function gerar() {
@@ -210,6 +311,15 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
     if (tipoAtual !== 'receituario' && !d.nome) return erro('Digite o nome do paciente.', 'f-nome');
     if (tipoAtual === 'encaminhamento' && !d.evolucao && !d.encaminhamento) return erro('Preencha a evolução ou o encaminhamento.');
     if (tipoAtual === 'receituario' && !d.texto) return erro('Digite o texto do receituário.', 'f-texto');
+    if (tipoAtual === 'encaminhamento') {
+      d.fotos = {};
+      for (const [k, rot] of [['antes', 'Registro inicial'], ['depois', 'Registro atual']]) {
+        const comentario = valor('f-com-' + k);
+        if (comentario && !fotos[k].length) return erro(`Para usar os comentários de "${rot}", anexe pelo menos uma foto.`, 'f-com-' + k);
+        if (fotos[k].some((f) => f.data && !dataValida(f.data))) return erro(`Confira a data das fotos de "${rot}" (dd/mm/aaaa).`);
+        d.fotos[k] = { comentario, fotos: fotos[k].map((f) => ({ bytes: f.bytes, data: f.data })) };
+      }
+    }
     const btn = $('btn-gerar'); btn.disabled = true; btn.textContent = 'Gerando...';
     try {
       liberarPdf();

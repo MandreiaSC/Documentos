@@ -40,7 +40,7 @@
   }
 
   const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-  const extenso = (iso) => { if (!iso) return ''; const [a, m, d] = iso.split('-').map(Number); return `${d} de ${MESES[m - 1]} de ${a}`; };
+  const extenso = (iso) => { if (!iso) return ''; const [a, m, d] = iso.split('-').map(Number); return `${String(d).padStart(2, '0')} de ${MESES[m - 1]} de ${a}`; };
   const br = (iso) => { if (!iso) return ''; const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
 
   // cada documento: fundo, se o rodapé já vem na imagem, onde o texto começa e o que vai escrito
@@ -66,11 +66,11 @@
     // tudo o que é desenhado no PDF também é anotado, para a prévia na tela (o iPhone não encolhe PDF)
     const fontes = new Map([[times, 'normal'], [timesB, 'bold']]);
     const imagens = new Map([[fundo, M.fundo], [assin, URL.createObjectURL(new Blob([assinaturaPng], { type: 'image/png' }))]]);
-    const paginas = [];
+    const paginas = [], folhas = [];
     let pg, y;
     const novaPagina = (topo) => {
       pg = pdf.addPage([W, H]);
-      const ops = []; paginas.push(ops);
+      const ops = []; paginas.push(ops); folhas.push(pg);
       for (const m of ['drawImage', 'drawText', 'drawRectangle', 'drawLine']) {
         const original = pg[m].bind(pg);
         pg[m] = (a, b) => { ops.push([m, a, b]); return original(a, b); };
@@ -86,7 +86,9 @@
     };
     const escrever = (t, x, base, f = times, tam = TAM) => pg.drawText(t, { x, y: H - base, size: tam, font: f, color: preto });
     const centro = (t, base, f = times, tam = TAM) => escrever(t, (W - f.widthOfTextAtSize(t, tam)) / 2, base, f, tam);
-    const garantir = (altura) => { if (y + altura > LIMITE) novaPagina(175); };
+    let virarPagina = () => novaPagina(175);
+    let limite = LIMITE;
+    const garantir = (altura) => { if (y + altura > limite) virarPagina(); };
     // texto justificado, como no SGO_RA (a última linha de cada parágrafo fica à esquerda)
     const corpo = (texto) => {
       for (const l of quebrar(limpar(times, texto), times, TAM, LARG)) {
@@ -100,10 +102,10 @@
         y += ENTRE;
       }
     };
-    const assinatura = () => {
-      const aL = 112.5, aA = aL * 146 / 340;
-      garantir(33 + 18 + aA + 44);   // data e assinatura sempre juntas
-      y += 33;
+    const aL = 112.5, aA = aL * 146 / 340;
+    const assinatura = (espaco = 33) => {
+      garantir(espaco + 18 + aA + 44);   // data e assinatura sempre juntas
+      y += espaco;
       centro(limpar(times, 'Rio de Janeiro, ' + extenso(d.dataDoc)), y + 12); y += 18;
       pg.drawImage(assin, { x: (W - aL) / 2, y: H - (y + aA), width: aL, height: aA }); y += aA;
       centro('Dra. Raquel Abrantes Quintella', y + 12, timesB); y += 14;
@@ -139,6 +141,98 @@
       corpo(d.texto);
     }
     assinatura();
+
+    // ---------- páginas de fotos (só no encaminhamento e só se houver fotos) ----------
+    const secoes = tipo === 'encaminhamento'
+      ? [['REGISTRO INICIAL', d.fotos && d.fotos.antes], ['REGISTRO ATUAL', d.fotos && d.fotos.depois]].filter(([, s]) => s && s.fotos && s.fotos.length)
+      : [];
+    if (secoes.length) {
+      for (const [, s] of secoes) for (const f of s.fotos) {
+        f.img = await pdf.embedJpg(f.bytes);
+        imagens.set(f.img, URL.createObjectURL(new Blob([f.bytes], { type: 'image/jpeg' })));
+      }
+      // folhas de fotos: o nome fica mais perto de PRONTUÁRIO e as fotos começam mais acima (pedido da Marcia)
+      const Y_NOME = 190, TOPO = 202, GAP = 16, LCOL = (LARG - GAP) / 2, LUNICA = 300;
+      limite = LIMITE - 32;              // nas folhas de fotos, a assinatura fica mais longe do rodapé (pedido da Marcia)
+      const ABAIXO = 14 + 12;            // data da foto + espaço até a próxima linha
+      const CAB = 14 + 24;               // espaço + título da parte
+      const ASSIN = 24 + 18 + aA + 44;   // data e assinatura no fim
+      const linhasTexto = (t) => (t ? quebrar(limpar(times, t), times, TAM, LARG).length : 0);
+      const linhasFotos = (s) => Math.ceil(s.fotos.length / 2);
+      // altura das fotos: se tudo cabe numa folha, as fotos crescem até ocupar o espaço; senão, altura fixa
+      const fixo = secoes.reduce((t, [, s]) => t + CAB + linhasTexto(s.comentario) * ENTRE + 6 + linhasFotos(s) * ABAIXO, 0) + ASSIN;
+      const nLinhas = secoes.reduce((t, [, s]) => t + linhasFotos(s), 0);
+      // ensaio da arrumação (sem desenhar): quantas folhas saem com fotos de altura h
+      const ultimaSecao = secoes.length - 1;
+      const ensaiar = (h) => {
+        let folhasUsadas = 1, yy = TOPO;
+        const caber = (alt) => { if (yy + alt > limite) { folhasUsadas++; yy = TOPO; } };
+        secoes.forEach(([, s], n) => {
+          caber(CAB + Math.min(linhasTexto(s.comentario), 2) * ENTRE + 6 + h + ABAIXO + (n === ultimaSecao && s.fotos.length <= 2 ? ASSIN : 0)); yy += CAB;
+          for (let k = 0; k < linhasTexto(s.comentario); k++) { caber(ENTRE); yy += ENTRE; }
+          yy += 6;
+          const nl = linhasFotos(s);
+          for (let i = 0; i < nl; i++) { caber(h + ABAIXO + (n === ultimaSecao && i === nl - 1 ? ASSIN : 0)); yy += h + ABAIXO; }
+        });
+        return folhasUsadas;
+      };
+      let hFoto = (limite - TOPO - fixo) / nLinhas;
+      if (hFoto >= 100) hFoto = Math.min(hFoto, 210);
+      else {
+        // não coube numa folha: escolhe a maior altura (de 160 a 100) que gasta menos folhas
+        // (assim, sempre que der, 4 fotos ficam numa folha só junto com a assinatura — pedido da Marcia)
+        let melhor = 160, menos = ensaiar(160);
+        for (let h = 155; h >= 100; h -= 5) { const f = ensaiar(h); if (f < menos) { menos = f; melhor = h; } }
+        hFoto = melhor;
+      }
+
+      const nomePaciente = () => {
+        escrever('Nome:', 41, Y_NOME, timesB);
+        escrever(limpar(times, d.nome), 41 + timesB.widthOfTextAtSize('Nome: ', TAM), Y_NOME);
+      };
+      virarPagina = () => { novaPagina(TOPO); nomePaciente(); };
+      virarPagina();
+
+      const moldura = (f, x, topo, w, h) => {
+        // moldura justa na foto (como um passe-partout fino), apoiada na base da linha: as datas ficam alinhadas
+        const pad = 4, e = Math.min((w - 2 * pad) / f.img.width, (h - 2 * pad) / f.img.height);
+        const iw = f.img.width * e, ih = f.img.height * e;   // foto inteira, sem cortar e sem esticar
+        const fw = iw + 2 * pad, fh = ih + 2 * pad, fx = x + (w - fw) / 2, base = H - (topo + h);
+        pg.drawRectangle({ x: fx, y: base, width: fw, height: fh, color: rgb(0.70, 0.78, 0.76) });
+        pg.drawRectangle({ x: fx + 0.6, y: base + 0.6, width: fw - 1.2, height: fh - 1.2, color: rgb(1, 1, 1) });
+        pg.drawImage(f.img, { x: fx + pad, y: base + pad, width: iw, height: ih });
+        if (f.data) {
+          const t = limpar(times, f.data);
+          escrever(t, x + (w - times.widthOfTextAtSize(t, 10)) / 2, topo + h + 12, times, 10);
+        }
+      };
+      for (const [n, [titulo, s]] of secoes.entries()) {
+        // o título nunca fica sozinho: vai junto com o começo do comentário e a 1ª linha de fotos
+        // (se a parte tem uma linha de fotos só e é a última, a assinatura também vai junto)
+        garantir(CAB + Math.min(linhasTexto(s.comentario), 2) * ENTRE + 6 + hFoto + ABAIXO + (n === ultimaSecao && s.fotos.length <= 2 ? ASSIN : 0));
+        y += 14; centro(titulo, y + 10, timesB); y += 24;
+        if (s.comentario) corpo(s.comentario);
+        y += 6;
+        for (let i = 0; i < s.fotos.length; i += 2) {
+          const par = s.fotos.slice(i, i + 2);
+          // a última linha de fotos vai junto com a assinatura: ela nunca fica sozinha numa folha
+          const ultima = n === ultimaSecao && i + 2 >= s.fotos.length;
+          garantir(hFoto + ABAIXO + (ultima ? ASSIN : 0));
+          if (par.length === 1) {
+            const w = s.fotos.length === 1 ? LUNICA : LCOL;
+            moldura(par[0], (W - w) / 2, y, w, hFoto);
+          } else par.forEach((f, j) => moldura(f, X + j * (LCOL + GAP), y, LCOL, hFoto));
+          y += hFoto + ABAIXO;
+        }
+      }
+      assinatura(24);
+      // numeração: "Página N de M", em todas as folhas
+      const total = folhas.length;
+      folhas.forEach((folha, i) => {
+        const t = `Página ${i + 1} de ${total}`;
+        folha.drawText(t, { x: X + LARG - times.widthOfTextAtSize(t, 9), y: H - 781, size: 9, font: times, color: preto });
+      });
+    }
     ultimaPrevia = { paginas, fontes, imagens };
     return pdf.save({ useObjectStreams: false });
   }
@@ -172,6 +266,8 @@
     });
   }
   window.previaDocumento = previa;
+  // para os testes: quantas imagens (fundo, fotos, assinatura) cada folha tem
+  window.imagensPorFolha = () => (ultimaPrevia ? ultimaPrevia.paginas.map((ops) => ops.filter((o) => o[0] === 'drawImage').length) : []);
   window.limparPreviaDocumento = () => {
     if (ultimaPrevia) for (const src of ultimaPrevia.imagens.values()) if (src.startsWith('blob:')) URL.revokeObjectURL(src);
     ultimaPrevia = null;
